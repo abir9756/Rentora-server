@@ -64,18 +64,38 @@ app.get('/allEquipment', async (req, res) => {
   res.send(result)
 })
 
-app.post('/allEquipment', async (req, res) => {
-  const job = req.body;
-  const result = await EquipmentsCollection.insertOne(job);
-  res.send(result);
-})
-
 app.get('/allEquipment/:id', async (req, res) => {
   const id = req.params.id;
   const query = { _id: new ObjectId(id) };
   const result = await EquipmentsCollection.findOne(query);
   res.send(result);
 })
+
+app.get('/allEquipment/owner/:email',async(req,res)=>{
+  const {email}=req.params
+  const result = await EquipmentsCollection.find({ownerEmail:email}).toArray()
+  res.send(result)
+})
+
+app.post('/allEquipment', async (req, res) => {
+  const job = req.body;
+  const result = await EquipmentsCollection.insertOne(job);
+  res.send(result);
+})
+
+app.patch('/allEquipment/:id', async (req, res) => {
+  const id = req.params.id;
+  const updatedEquipment = req.body;
+  const result = await EquipmentsCollection.updateOne({ _id: new ObjectId(id) }, { $set: updatedEquipment });
+  res.send(result);
+})
+
+app.delete('/allEquipment/:id', async (req, res) => {
+  const id = req.params.id;
+  const result = await EquipmentsCollection.deleteOne({ _id: new ObjectId(id) });
+  res.send(result);
+})
+
 
 
 app.listen(port, () => {
