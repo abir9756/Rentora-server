@@ -25,12 +25,58 @@ export  async function connectToMongoDB() {
 const mongoClient = await connectToMongoDB()
 const db = mongoClient.db('rentora');
 const usersCollection = db.collection('user');
-const EquipmentsCollection = db.collection('Equipment');
+const EquipmentsCollection = db.collection('equipment');
 
 
 app.get('/', (req, res) => {
   res.send('Hello World!')
 })
+
+
+
+//Equipment related api
+app.get('/allEquipment', async (req, res) => {
+  const query = {}
+  console.log(req.query)
+  if(req.query){
+    if(req.query.condition){
+      query.jobType = req.query.jobType
+    }
+    if(req.query.category){
+      query.category = req.query.category 
+    }
+    
+     if (req.query.status) {
+    query.status = req.query.status
+  }
+
+      if (req.query.search) {
+            query.$or = [
+                { location: { $regex: req.query.search, $options: 'i' } },
+                { brand: { $regex: req.query.search, $options: 'i' } },
+                { equipmentName: { $regex: req.query.search, $options: 'i' } },
+                { rentalTerms: { $regex: req.query.search, $options: 'i' } }
+            ];
+        }
+  }
+  const cursor = EquipmentsCollection.find(query)
+  const result = await cursor.toArray()
+  res.send(result)
+})
+
+app.post('/allEquipment', async (req, res) => {
+  const job = req.body;
+  const result = await EquipmentsCollection.insertOne(job);
+  res.send(result);
+})
+
+app.get('/allEquipment/:id', async (req, res) => {
+  const id = req.params.id;
+  const query = { _id: new ObjectId(id) };
+  const result = await EquipmentsCollection.findOne(query);
+  res.send(result);
+})
+
 
 app.listen(port, () => {
   console.log(`Successfully running on port ${port}`)
