@@ -26,12 +26,27 @@ const mongoClient = await connectToMongoDB()
 const db = mongoClient.db('rentora');
 const usersCollection = db.collection('user');
 const EquipmentsCollection = db.collection('equipment');
-
+const applicationsCollection = db.collection('applications');
+const paymentsCollection = db.collection('payments');
 
 app.get('/', (req, res) => {
   res.send('Hello World!')
 })
 
+
+//user related api
+app.get ('/users',async (req,res) =>{
+  const cursor = usersCollection.find({})
+  const result = await cursor.toArray()
+  res.send(result)
+})
+
+app.get('/users/:id/premium', async(req, res) =>{
+    const id = req.params.id;
+    const query = { _id: new ObjectId(id) };
+    const result = await usersCollection.findOne(query, { projection: { isPremium: 1 } });
+    res.send(result);
+})
 
 
 //Equipment related api
@@ -96,6 +111,80 @@ app.delete('/allEquipment/:id', async (req, res) => {
   res.send(result);
 })
 
+//application related route
+
+app.get('/applications', async (req, res) => {
+  const query = {}
+
+  if (req.query.userId) {
+    query.userId = req.query.userId
+  }
+
+  if (req.query.email) {
+    query.email = req.query.email
+  }
+
+  if (req.query.jobId) {
+    query.jobId = req.query.jobId
+  }
+
+
+  if (req.query.status) {
+    query.status = req.query.status
+  }
+
+  if (req.query.archived !== undefined) {
+    query.archived = req.query.archived === 'true'
+  }
+
+  const cursor = applicationsCollection.find(query).sort({ appliedAt: -1 })
+  const result = await cursor.toArray()
+  res.send(result)
+})
+
+app.get('/applications/count', async (req, res) => {
+  const query = {}
+  //number of job application by user
+
+  if (req.query.userId) {
+    query.userId = req.query.userId
+  }
+
+  if (req.query.email) {
+    query.email = req.query.email
+  }
+
+  if (req.query.jobId) {
+    query.jobId = req.query.jobId
+  }
+
+
+  if (req.query.status) {
+    query.status = req.query.status
+  }
+
+  if (req.query.archived !== undefined) {
+    query.archived = req.query.archived === 'true'
+  }
+  const result = await applicationsCollection.countDocuments(query)
+  res.send({ count: result })
+})
+
+app.post('/applications', async (req, res) => {
+  const application = req.body;
+  const result = await applicationsCollection.insertOne(application);
+  res.send(result);
+})
+
+app.patch('/applications/:id', async (req, res) => {
+  const id = req.params.id;
+  const updatedApplication = req.body;
+  const result = await applicationsCollection.updateOne(
+    { _id: new ObjectId(id) },
+    { $set: updatedApplication }
+  );
+  res.send(result);
+})
 
 
 app.listen(port, () => {
