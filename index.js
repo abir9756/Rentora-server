@@ -154,8 +154,8 @@ app.get('/applications/count', async (req, res) => {
     query.email = req.query.email
   }
 
-  if (req.query.jobId) {
-    query.jobId = req.query.jobId
+  if (req.query.equipmentId) {
+    query.equipmentId = req.query.equipmentId
   }
 
 
