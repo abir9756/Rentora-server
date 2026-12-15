@@ -2,9 +2,11 @@ import express from 'express'
 import 'dotenv/config'
 import cors from 'cors'
 import { MongoClient, ObjectId } from 'mongodb';
+import Stripe from 'stripe';
 
 const app = express()
 const port = process.env.PORT || 8000
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY)
 
 //middleware
 app.use(express.json())
@@ -28,6 +30,95 @@ const usersCollection = db.collection('user');
 const EquipmentsCollection = db.collection('equipment');
 const applicationsCollection = db.collection('applications');
 const paymentsCollection = db.collection('payments');
+
+function toObjectId(value) {
+  return ObjectId.isValid(value) ? new ObjectId(value) : null;
+}
+
+// Marks the paid rental as confirmed. When the payment was started from an
+// existing application its id is used; otherwise a new application is created
+// from the equipment and the rental details passed through Stripe metadata.
+async function confirmRental(session, userId) {
+  const metadata = session.metadata || {};
+  const paymentIntent =
+    typeof session.payment_intent === "string"
+      ? session.payment_intent
+      : session.payment_intent?.id;
+  const paidAt = new Date();
+  const paymentFields = {
+    paymentStatus: "confirmed",
+    paymentIntent: paymentIntent ?? null,
+    paymentSessionId: session.id,
+    paidAt,
+  };
+
+  const applicationId = toObjectId(metadata.applicationId);
+
+  if (applicationId) {
+    const result = await applicationsCollection.updateOne(
+      { _id: applicationId, userId },
+      { $set: paymentFields }
+    );
+
+    if (result.matchedCount > 0) {
+      return { confirmed: true, applicationId: metadata.applicationId };
+    }
+  }
+
+  const equipmentId = toObjectId(metadata.equipmentId);
+
+  if (!equipmentId) {
+    return null;
+  }
+
+  const recorded = await applicationsCollection.findOne({
+    userId,
+    paymentSessionId: session.id,
+  });
+
+  if (recorded) {
+    await applicationsCollection.updateOne(
+      { _id: recorded._id },
+      { $set: paymentFields }
+    );
+
+    return { confirmed: true, applicationId: recorded._id.toString() };
+  }
+
+  const equipment = await EquipmentsCollection.findOne({ _id: equipmentId });
+  const amount = Number(metadata.amount);
+  const days = Number(metadata.days);
+  const quantity = Number(metadata.quantity);
+
+  const application = {
+    equipmentId: equipmentId.toString(),
+    userId,
+    email: session.customer_details?.email || session.customer_email || "",
+    applicantName: session.customer_details?.name || "",
+    equipmentImage: equipment?.equipmentImage ?? "",
+    equipmentName:
+      equipment?.equipmentName || metadata.equipment || "Equipment",
+    category: equipment?.category ?? "",
+    location: equipment?.location ?? "",
+    startDate: metadata.startDate || "",
+    endDate: metadata.endDate || "",
+    days: Number.isFinite(days) && days > 0 ? days : null,
+    quantity: Number.isFinite(quantity) && quantity > 0 ? quantity : 1,
+    rentalPrice:
+      Number.isFinite(amount) && amount > 0
+        ? amount
+        : Number(session.amount_total || 0) / 100,
+    rentalType: equipment?.rentalType ?? null,
+    availableQuantity: equipment?.availableQuantity ?? "",
+    bookingStatus: "Confirmed",
+    appliedAt: paidAt.toISOString(),
+    ...paymentFields,
+  };
+
+  const result = await applicationsCollection.insertOne(application);
+
+  return { confirmed: true, applicationId: result.insertedId.toString() };
+}
 
 app.get('/', (req, res) => {
   res.send('Hello World!')
@@ -185,6 +276,151 @@ app.patch('/applications/:id', async (req, res) => {
   );
   res.send(result);
 })
+
+
+//payment related api
+app.get('/payments', async (req, res) => {
+  const query = {}
+
+  if (req.query.userId) {
+    query.userId = req.query.userId
+  }
+
+  if (req.query.email) {
+    query.customer_email = req.query.email
+  }
+
+  const result = await paymentsCollection
+    .find(query)
+    .sort({ payment_date: -1 })
+    .toArray()
+
+  res.send(result)
+})
+
+app.post('/payments/checkout-verify', async (req, res) => {
+  try {
+    const { sessionId } = req.body;
+
+    if (!sessionId) {
+      return res.status(400).send({
+        success: false,
+        message: "Session ID is required",
+      });
+    }
+
+    console.log("1. Received session ID:", sessionId);
+
+    // Retrieve Stripe checkout session
+    const session = await stripe.checkout.sessions.retrieve(sessionId);
+
+    console.log("2. Stripe session:", {
+      status: session.status,
+      payment_status: session.payment_status,
+      customer_email: session.customer_details?.email,
+      metadata: session.metadata,
+    });
+
+    if (
+      session.status !== "complete" ||
+      session.payment_status !== "paid"
+    ) {
+      return res.status(400).send({
+        success: false,
+        message: "Payment not completed",
+      });
+    }
+
+    const userId = session.metadata?.userId;
+
+    if (!userId) {
+      return res.status(400).send({
+        success: false,
+        message: "User ID missing from Stripe metadata",
+      });
+    }
+
+    // Confirm the rental even on retries so a previously failed application
+    // update can recover when the success page is reloaded.
+    let rental = null;
+
+    try {
+      rental = await confirmRental(session, userId);
+    } catch (rentalError) {
+      console.error("Could not confirm rental:", rentalError);
+    }
+
+    const existingPayment = await paymentsCollection.findOne({
+      sessionId,
+    });
+
+    if (existingPayment) {
+      return res.status(200).send({
+        success: true,
+        message: "Payment already verified",
+        payment: existingPayment,
+        rental,
+      });
+    }
+
+    const payment = {
+      sessionId,
+      status: session.status,
+      payment_status: session.payment_status,
+      customer_email:
+        session.customer_details?.email || session.customer_email,
+      payment_date: new Date(),
+      userId,
+      payment_intent: session.payment_intent,
+      amount_total: session.amount_total,
+      currency: session.currency,
+    };
+
+    console.log("3. Inserting payment:", payment);
+
+    const result = await paymentsCollection.insertOne(payment);
+
+    console.log("4. Payment inserted:", result.insertedId);
+
+    // Update premium status only if user ID is a valid MongoDB ObjectId
+    if (!ObjectId.isValid(userId)) {
+      console.error("Invalid MongoDB user ID:", userId);
+
+      return res.status(200).send({
+        success: true,
+        message: "Payment saved, but user ID could not update premium status",
+        paymentId: result.insertedId,
+        rental,
+      });
+    }
+
+    const updateResult = await usersCollection.updateOne(
+      { _id: new ObjectId(userId) },
+      {
+        $set: {
+          isPremium: true,
+        },
+      }
+    );
+
+    console.log("5. User updated:", updateResult.modifiedCount);
+
+    res.status(200).send({
+      success: true,
+      paymentId: result.insertedId,
+      rental,
+      updateResult,
+    });
+
+  } catch (error) {
+    console.error("Payment verification error:", error);
+
+    res.status(500).send({
+      success: false,
+      message: error.message || "Payment verification failed",
+    });
+  }
+});
 
 
 app.listen(port, () => {
