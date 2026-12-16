@@ -28,9 +28,48 @@ export  async function connectToMongoDB() {
 const mongoClient = await connectToMongoDB()
 const db = mongoClient.db('rentora');
 const usersCollection = db.collection('user');
+const sessionCollection = db.collection('session');
 const EquipmentsCollection = db.collection('equipment');
 const applicationsCollection = db.collection('applications');
 const paymentsCollection = db.collection('payments');
+
+
+const verifyToken = async (req, res, next) => {
+    const authHeader = req.headers.authorization;
+     console.log(authHeader)
+    if (!authHeader) {
+        res.status(401).send({ message: 'Unauthorized' });
+        return;
+    }
+    const token = authHeader.split(' ')[1];
+   
+    if (!token) {
+        res.status(401).send({ message: 'Unauthorized' });
+        return;
+    }
+
+    const query = { token };
+    const session = await sessionCollection.findOne(query);
+    if (!session) {
+        res.status(401).send({ message: 'Unauthorized' });
+        return;
+    }
+
+    const userId = session.userId;
+
+    const userQuery = { _id: new ObjectId(userId) };
+    const user = await usersCollection.findOne(userQuery);
+    if (!user) {
+        res.status(401).send({ message: 'Unauthorized' });
+        return;
+    }
+
+    req.user = user;
+    next();
+}
+
+
+
 
 function toObjectId(value) {
   return ObjectId.isValid(value) ? new ObjectId(value) : null;
@@ -217,7 +256,7 @@ app.delete('/allEquipment/:id', async (req, res) => {
 
 //application related route
 
-app.get('/applications', async (req, res) => {
+app.get('/applications',verifyToken, async (req, res) => {
   const query = {}
 
   if (req.query.userId) {
@@ -228,8 +267,15 @@ app.get('/applications', async (req, res) => {
     query.email = req.query.email
   }
 
-  if (req.query.jobId) {
-    query.jobId = req.query.jobId
+  if (req.query.equipmentId) {
+      const equipmentQuery = { _id: new ObjectId(req.query.equipmentId) };
+        const equipment = await EquipmentsCollection.findOne(equipmentQuery);
+        console.log(equipment)
+        if (equipment.ownerId !== req.user._id.toString() && req.user.role !=='admin' ) {
+            res.status(403).send({ message: 'Forbidden' });
+            return;
+        }
+    query.equipmentId = req.query.equipmentId
   }
 
 
