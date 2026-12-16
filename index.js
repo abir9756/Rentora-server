@@ -69,6 +69,40 @@ const verifyToken = async (req, res, next) => {
 }
 
 
+const verifyCustomer = async (req, res, next) => {
+    if (req.user.role !== 'customer') {
+        res.status(403).send({ message: 'Forbidden' });
+        return;
+    }
+    next();
+}
+
+const verifyOwner = async (req, res, next) => {
+    if ( req.user.role !== 'owner') {
+        res.status(403).send({ message: 'Forbidden' });
+        return;
+    }
+    next();
+}
+
+const verifyAdmin = async (req, res, next) => {
+    if (req.user.role !== 'admin') {
+        res.status(403).send({ message: 'Forbidden' });
+        return;
+    }
+    next();
+}
+
+// const verifyCustomerOrOwner = async(req, res, next) => {
+//   if (req.user.role !== "customer" || req.user.role !== "owner") {
+//     res.status(403).send({ message: "Forbidden" });
+//     return ;
+//   }
+//   next();
+
+// };
+
+
 
 
 function toObjectId(value) {
@@ -179,7 +213,7 @@ app.get('/users/:id/premium', async(req, res) =>{
     res.send(result);
 })
 
-app.patch('/users/:id/role', async(req,res)=>{
+app.patch('/users/:id/role',verifyToken,verifyAdmin, async(req,res)=>{
   const id = req.params.id;
   const query = {_id: new ObjectId(id) };
   const updatedDoc ={
@@ -235,7 +269,7 @@ app.get('/allEquipment/owner/:email',async(req,res)=>{
   res.send(result)
 })
 
-app.post('/allEquipment', async (req, res) => {
+app.post('/allEquipment',verifyToken,verifyOwner,async (req, res) => {
   const job = req.body;
   const result = await EquipmentsCollection.insertOne(job);
   res.send(result);
@@ -256,7 +290,7 @@ app.delete('/allEquipment/:id', async (req, res) => {
 
 //application related route
 
-app.get('/applications',verifyToken, async (req, res) => {
+app.get('/applications',verifyToken,async (req, res) => {
   const query = {}
 
   if (req.query.userId) {
@@ -294,33 +328,11 @@ app.get('/applications',verifyToken, async (req, res) => {
 
 app.get('/applications/count', async (req, res) => {
   const query = {}
-  //number of job application by user
-
-  if (req.query.userId) {
-    query.userId = req.query.userId
-  }
-
-  if (req.query.email) {
-    query.email = req.query.email
-  }
-
-  if (req.query.equipmentId) {
-    query.equipmentId = req.query.equipmentId
-  }
-
-
-  if (req.query.status) {
-    query.status = req.query.status
-  }
-
-  if (req.query.archived !== undefined) {
-    query.archived = req.query.archived === 'true'
-  }
   const result = await applicationsCollection.countDocuments(query)
   res.send({ count: result })
 })
 
-app.post('/applications', async (req, res) => {
+app.post('/applications',verifyToken,verifyOwner, async (req, res) => {
   const application = req.body;
   const result = await applicationsCollection.insertOne(application);
   res.send(result);
