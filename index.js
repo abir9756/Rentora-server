@@ -4,6 +4,7 @@ import cors from 'cors'
 import { MongoClient, ObjectId } from 'mongodb';
 import Stripe from 'stripe';
 
+
 const app = express()
 const port = process.env.PORT || 8000
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY)
@@ -137,6 +138,18 @@ app.get('/users/:id/premium', async(req, res) =>{
     const query = { _id: new ObjectId(id) };
     const result = await usersCollection.findOne(query, { projection: { isPremium: 1 } });
     res.send(result);
+})
+
+app.patch('/users/:id/role', async(req,res)=>{
+  const id = req.params.id;
+  const query = {_id: new ObjectId(id) };
+  const updatedDoc ={
+    $set:{
+      role:req.body.role
+    }
+  }
+  const result = await usersCollection.updateOne(query,updatedDoc)
+  res.send(result)
 })
 
 
