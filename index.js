@@ -269,7 +269,7 @@ app.post('/applications', async (req, res) => {
 
 app.patch('/applications/:id', async (req, res) => {
   const id = req.params.id;
-  const updatedApplication = req.body;
+  const updatedApplication = req.body.status;
   const result = await applicationsCollection.updateOne(
     { _id: new ObjectId(id) },
     { $set: updatedApplication }
